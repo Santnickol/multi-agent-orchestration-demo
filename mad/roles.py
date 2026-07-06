@@ -15,14 +15,17 @@ import re
 from mad.llm.base import LLMClient
 from mad.models import Critique, StepResult, SubTask, Verdict
 
-_NUM_RE = re.compile(r"^\s*\d+[.)]\s+(.*\S)\s*$")
+# Пункт списка: «1.», «1)», «1:», а также буллеты «- », «* », «• ».
+# Живой LLM непредсказуем в формате — принимаем оба, иначе декомпозиция (главная
+# фича демо) молча схлопнулась бы в одну подзадачу.
+_ITEM_RE = re.compile(r"^\s*(?:\d+[.):]|[-*•])\s+(.*\S)\s*$")
 
 
 def _parse_numbered(text: str) -> list[str]:
-    """Вытащить пункты пронумерованного списка «N. ...» из ответа LLM."""
+    """Вытащить пункты списка из ответа LLM (нумерованные ИЛИ буллеты)."""
     items: list[str] = []
     for line in (text or "").splitlines():
-        m = _NUM_RE.match(line)
+        m = _ITEM_RE.match(line)
         if m:
             items.append(m.group(1).strip())
     return items

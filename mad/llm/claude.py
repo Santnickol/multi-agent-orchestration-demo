@@ -8,6 +8,7 @@ fail-safe: любая проблема (нет ключа, превышен бю
 from __future__ import annotations
 
 import sys
+import time
 
 from mad.config import Config
 from mad.llm.base import LLMClient
@@ -16,6 +17,15 @@ try:  # anthropic — зависимость только живого бэке�
     import anthropic
 except Exception:  # pragma: no cover - окружение без SDK
     anthropic = None  # type: ignore
+
+def _is_transient(exc: Exception) -> bool:
+    """Транзиентная ли ошибка (перегрузка/лимит скорости) — стоит ли повторить."""
+    status = getattr(exc, "status_code", None)
+    if status in (429, 529, 500, 502, 503):
+        return True
+    msg = str(exc).lower()
+    return any(w in msg for w in ("overloaded", "rate limit", "429", "529", "timeout"))
+
 
 _SAFE_FALLBACK = (
     "[claude:fallback] живой бэкенд недоступен — возвращена безопасная заглушка."
@@ -69,18 +79,28 @@ class ClaudeLLM(LLMClient):
 
         # Считаем попытку ДО вызова — даже неуспешный вызов тратит бюджет.
         ClaudeLLM._calls_made += 1
-        try:
-            resp = self._client.messages.create(
-                model=self.model,
-                max_tokens=1024,
-                temperature=self.temperature,
-                system=system or "",
-                messages=[{"role": "user", "content": user or ""}],
-            )
-            return self._extract_text(resp)
-        except Exception as exc:  # предохранитель 3: любая ошибка API/сети
-            print(f"[ClaudeLLM] ошибка вызова: {exc}", file=sys.stderr)
-            return _SAFE_FALLBACK
+        # Один повтор на транзиентные ошибки (перегрузка/лимит скорости 429/529):
+        # единичный сетевой глюк не должен ронять роль в заглушку (для критика это
+        # означало бы потерю круга доработки).
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                resp = self._client.messages.create(
+                    model=self.model,
+                    max_tokens=1024,
+                    temperature=self.temperature,
+                    system=system or "",
+                    messages=[{"role": "user", "content": user or ""}],
+                )
+                return self._extract_text(resp)
+            except Exception as exc:  # предохранитель 3: любая ошибка API/сети
+                last_exc = exc
+                if attempt == 0 and _is_transient(exc):
+                    time.sleep(0.6)
+                    continue
+                break
+        print(f"[ClaudeLLM] ошибка вызова: {last_exc}", file=sys.stderr)
+        return _SAFE_FALLBACK
 
     @staticmethod
     def _extract_text(resp) -> str:

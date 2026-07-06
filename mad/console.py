@@ -72,6 +72,17 @@ def main(argv: list[str] | None = None) -> int:
     orch = Orchestrator(cfg)
     result = orch.run(goal)
     print(render(result))
+
+    # Видимое предупреждение при полной деградации живого бэкенда: если ВСЕ ответы
+    # агентов свелись к заглушке (напр. неверный ключ/модель), демо «работает», но
+    # по сути пустое — не даём принять это за настоящий прогон.
+    outputs = [result.final] + [s.output for s in result.step_results]
+    if outputs and all("[claude:fallback]" in o for o in outputs):
+        print(
+            "\n⚠️  ВНИМАНИЕ: все агенты вернули заглушку — живой бэкенд недоступен "
+            "(проверьте ANTHROPIC_API_KEY и id модели). Это не настоящий прогон.",
+            file=sys.stderr,
+        )
     return 0
 
 

@@ -137,3 +137,29 @@ def test_get_llm_claude():
     llm = get_llm(Config(llm_backend="claude", anthropic_api_key=""))
     assert isinstance(llm, ClaudeLLM)
     assert llm.name == "claude"
+
+
+def test_claude_retries_once_on_transient_then_succeeds(monkeypatch):
+    """ФИКС Мартина #2: один повтор на транзиентную ошибку (429/overloaded)."""
+    import mad.llm.claude as cl
+    from mad.config import Config
+
+    class _Resp:
+        content = [type("B", (), {"text": "готово"})()]
+
+    class _FlakyMessages:
+        def __init__(self): self.n = 0
+        def create(self, **kw):
+            self.n += 1
+            if self.n == 1:
+                raise RuntimeError("Error 529 overloaded")
+            return _Resp()
+
+    class _Client:
+        def __init__(self): self.messages = _FlakyMessages()
+
+    monkeypatch.setattr(cl.time, "sleep", lambda s: None)  # без реальной задержки
+    cl.ClaudeLLM.reset_budget()
+    g = cl.ClaudeLLM(Config(anthropic_api_key="x"))
+    g._client = _Client()
+    assert g.complete("s", "u", role="worker") == "готово"  # второй заход успешен

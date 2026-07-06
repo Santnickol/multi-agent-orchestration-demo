@@ -177,3 +177,11 @@ def test_roles_with_stub_full_critique_cycle():
     assert second.verdict is Verdict.ACCEPT
     final = synth.synthesize("запустить бота для кофейни", steps2)
     assert "кофейни" in final
+
+
+def test_planner_parses_bullets_and_colon():
+    """ФИКС Мартина #1: планировщик парсит буллеты и 'N:' , не только 'N.'"""
+    from mad.roles import _parse_numbered
+    assert _parse_numbered("- один\n- два\n- три") == ["один", "два", "три"]
+    assert _parse_numbered("1: альфа\n2: бета") == ["альфа", "бета"]
+    assert _parse_numbered("• пункт\n* другой") == ["пункт", "другой"]
